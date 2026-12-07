@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Vui vẻ cuối tuần – Chia tiền</title>
+<style>
+  :root { --main:#ea580c; --bg:#fff7ed; --card:#fff; --text:#1f2937; --muted:#6b7280; --ok:#16a34a; --bad:#dc2626; --line:#fed7aa; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif; background:var(--bg); color:var(--text); font-size:16px; }
+  header { background:var(--main); color:#fff; padding:14px 16px; position:sticky; top:0; z-index:5; }
+  header h1 { margin:0; font-size:19px; }
+  header select { margin-top:8px; width:100%; padding:8px; border-radius:8px; border:0; font-size:15px; }
+  nav { display:flex; background:#fff; border-bottom:1px solid var(--line); position:sticky; top:96px; z-index:4; }
+  nav button { flex:1; padding:12px 4px; border:0; background:none; font-size:15px; color:var(--muted); border-bottom:3px solid transparent; }
+  nav button.active { color:var(--main); border-color:var(--main); font-weight:600; }
+  main { padding:12px; max-width:640px; margin:0 auto; }
+  .card { background:var(--card); border-radius:12px; padding:14px; margin-bottom:12px; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+  .card h2 { margin:0 0 10px; font-size:17px; }
+  label { display:block; font-size:14px; color:var(--muted); margin:10px 0 4px; }
+  input, select { width:100%; padding:11px; border:1px solid #d1d5db; border-radius:8px; font-size:16px; }
+  .btn { display:inline-block; width:100%; padding:13px; margin-top:14px; border:0; border-radius:10px; background:var(--main); color:#fff; font-size:16px; font-weight:600; }
+  .btn.sec { background:#fff; color:var(--main); border:1px solid var(--main); }
+  .btn.small { width:auto; padding:7px 12px; margin:0; font-size:14px; }
+  .btn:disabled { opacity:.5; }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:9px 0; border-bottom:1px dashed #eee; }
+  .row:last-child { border-bottom:0; }
+  .muted { color:var(--muted); font-size:13px; }
+  .money { font-weight:600; white-space:nowrap; }
+  .pos { color:var(--ok); } .neg { color:var(--bad); }
+  .total { font-size:18px; font-weight:700; text-align:right; margin-top:8px; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { padding:8px 4px; border-bottom:1px solid #eee; text-align:right; }
+  th:first-child, td:first-child { text-align:left; }
+  .chk { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px dashed #eee; }
+  .chk input { width:22px; height:22px; }
+  .tag { display:inline-block; padding:2px 8px; border-radius:20px; font-size:12px; background:#dcfce7; color:#166534; }
+  .tag.lock { background:#fee2e2; color:#991b1b; }
+  .transfer { padding:10px; background:#fff7ed; border-radius:8px; margin:6px 0; }
+  .hidden { display:none; }
+  .del { background:none; border:0; color:var(--bad); font-size:18px; }
+  #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#111827; color:#fff; padding:10px 16px; border-radius:8px; opacity:0; transition:.3s; z-index:10; max-width:90%; text-align:center; }
+  #toast.show { opacity:1; }
+  .inline { display:flex; gap:8px; } .inline input { flex:1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎉 Vui vẻ cuối tuần</h1>
+  <select id="eventSelect"></select>
+</header>
+<nav>
+  <button data-tab="nhap" class="active">✍️ Nhập chi</button>
+  <button data-tab="chia">💰 Chia tiền</button>
+  <button data-tab="ql">⚙️ Quản lý</button>
+</nav>
+
+<main>
+  <!-- TAB NHẬP CHI -->
+  <section id="tab-nhap">
+    <div class="card">
+      <h2>Nhập khoản bạn đã chi</h2>
+      <div id="lockedMsg" class="muted hidden">🔒 Sự kiện này đã khoá, không nhập thêm được.</div>
+      <form id="expenseForm">
+        <label>Tên bạn</label>
+        <select id="payer" required></select>
+        <label>Số tiền (đồng)</label>
+        <input id="amount" inputmode="numeric" placeholder="vd: 250.000" required autocomplete="off">
+        <div id="amountHint" class="muted"></div>
+        <label>Nội dung</label>
+        <input id="note" maxlength="200" placeholder="vd: mua thịt" required>
+        <button class="btn" id="submitBtn">Lưu khoản chi</button>
+      </form>
+    </div>
+    <div class="card">
+      <h2>Đã chi trong sự kiện</h2>
+      <div id="expenseList" class="muted">Đang tải…</div>
+      <div class="total" id="expenseTotal"></div>
+    </div>
+  </section>
+
+  <!-- TAB CHIA TIỀN -->
+  <section id="tab-chia" class="hidden">
+    <div class="card">
+      <h2>Người tham gia (<span id="partCount">0</span>)</h2>
+      <div id="partList" class="muted"></div>
+      <div class="muted" style="margin-top:6px">Người quản lý tích chọn trong tab ⚙️ Quản lý.</div>
+      <button class="btn" id="splitBtn">💰 Chia tiền</button>
+    </div>
+    <div id="splitResult" class="hidden">
+      <div class="card">
+        <h2>Tổng kết</h2>
+        <div id="splitSummary"></div>
+        <table id="splitTable"></table>
+      </div>
+      <div class="card">
+        <h2>Ai chuyển cho ai</h2>
+        <div id="transfers"></div>
+        <button class="btn sec" id="copyBtn">📋 Sao chép để gửi Zalo</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB QUẢN LÝ -->
+  <section id="tab-ql" class="hidden">
+    <div class="card" id="pinCard">
+      <h2>Đăng nhập quản lý</h2>
+      <input id="pinInput" type="password" inputmode="numeric" placeholder="Mã PIN">
+      <button class="btn" id="pinBtn">Đăng nhập</button>
+    </div>
+    <div id="adminArea" class="hidden">
+      <div class="card">
+        <h2>Tạo sự kiện mới</h2>
+        <label>Tên sự kiện</label>
+        <input id="evName" placeholder="vd: Lẩu dê tối thứ 7">
+        <label>Ngày</label>
+        <input id="evDate" type="date">
+        <button class="btn" id="createEvBtn">➕ Tạo sự kiện</button>
+      </div>
+      <div class="card">
+        <h2>Tích chọn người tham gia <span id="evStatusTag"></span></h2>
+        <button class="btn small sec" id="selectAllBtn">Chọn / bỏ tất cả</button>
+        <div id="partChecks" style="margin-top:8px"></div>
+        <button class="btn" id="savePartBtn">💾 Lưu người tham gia</button>
+        <button class="btn sec" id="toggleLockBtn"></button>
+      </div>
+      <div class="card">
+        <h2>Thành viên xóm</h2>
+        <div class="inline">
+          <input id="newMember" placeholder="Tên thành viên mới">
+          <button class="btn small" id="addMemberBtn">Thêm</button>
+        </div>
+        <div id="memberList" style="margin-top:8px"></div>
+      </div>
+      <button class="btn sec" id="logoutBtn">Đăng xuất quản lý</button>
+    </div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script src="config.js"></script>
+<script>
+const API = (window.APP_CONFIG || {}).API_URL || '';
+const S = { members: [], events: [], expenses: [], eventId: null, pin: sessionStorage.getItem('pin') || '' };
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = n => Math.round(n).toLocaleString('vi-VN') + ' đ';
+const r1000 = n => Math.round(n / 1000) * 1000;
+
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2600); }
+
+async function api(action, params = {}, post = false) {
+  if (!API || API.indexOf('http') !== 0) throw new Error('Chưa cấu hình API_URL trong config.js');
+  let res;
+  if (post) {
+    res = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(Object.assign({ action, pin: S.pin }, params)) });
+  } else {
+    const q = new URLSearchParams(Object.assign({ action }, params));
+    res = await fetch(API + '?' + q.toString());
+  }
+  const j = await res.json();
+  if (!j.ok) throw new Error(j.error || 'Lỗi không xác định');
+  return j.data;
+}
+
+const curEvent = () => S.events.find(e => e.id === S.eventId);
+
+async function load(eventId) {
+  try {
+    const d = await api('getData', eventId ? { eventId } : {});
+    Object.assign(S, d);
+    renderAll();
+  } catch (e) { $('expenseList').textContent = '⚠️ ' + e.message; toast(e.message); }
+}
+
+function renderAll() {
+  // Chọn sự kiện
+  $('eventSelect').innerHTML = S.events.length
+    ? S.events.map(e => `<option value="${esc(e.id)}" ${e.id === S.eventId ? 'selected' : ''}>${e.status === 'Mo' ? '🟢' : '🔒'} ${esc(e.name)}${e.date ? ' – ' + esc(e.date) : ''}</option>`).join('')
+    : '<option>Chưa có sự kiện – vào ⚙️ Quản lý để tạo</option>';
+
+  // Tên người chi (nhớ lựa chọn lần trước)
+  const saved = localStorage.getItem('myName');
+  $('payer').innerHTML = '<option value="">-- Chọn tên bạn --</option>' +
+    S.members.map(m => `<option ${m === saved ? 'selected' : ''}>${esc(m)}</option>`).join('');
+
+  const ev = curEvent();
+  const locked = !ev || ev.status !== 'Mo';
+  $('lockedMsg').classList.toggle('hidden', !ev || !locked);
+  $('submitBtn').disabled = locked;
+
+  // Danh sách chi
+  const total = S.expenses.reduce((s, x) => s + x.amount, 0);
+  $('expenseList').innerHTML = S.expenses.length ? S.expenses.map(x => `
+    <div class="row">
+      <div><b>${esc(x.payer)}</b><div class="muted">${esc(x.note)} · ${esc(String(x.time).slice(5, 16))}</div></div>
+      <div class="money">${fmt(x.amount)} ${S.pin ? `<button class="del" data-del="${esc(x.id)}" title="Xoá">🗑</button>` : ''}</div>
+    </div>`).join('') : '<span class="muted">Chưa có khoản chi nào.</span>';
+  $('expenseTotal').textContent = S.expenses.length ? 'Tổng: ' + fmt(total) : '';
+
+  // Người tham gia
+  const parts = ev ? ev.participants : [];
+  $('partCount').textContent = parts.length;
+  $('partList').textContent = parts.length ? parts.join(', ') : 'Chưa chọn ai.';
+  $('splitResult').classList.add('hidden');
+
+  renderAdmin();
+}
+
+function renderAdmin() {
+  const isAdmin = !!S.pin;
+  $('pinCard').classList.toggle('hidden', isAdmin);
+  $('adminArea').classList.toggle('hidden', !isAdmin);
+  if (!isAdmin) return;
+  const ev = curEvent();
+  const parts = ev ? ev.participants : [];
+  $('evStatusTag').innerHTML = ev ? (ev.status === 'Mo' ? '<span class="tag">Đang mở</span>' : '<span class="tag lock">Đã khoá</span>') : '';
+  $('partChecks').innerHTML = ev ? S.members.map(m => `
+    <label class="chk"><input type="checkbox" value="${esc(m)}" ${parts.includes(m) ? 'checked' : ''}> ${esc(m)}</label>`).join('')
+    : '<span class="muted">Hãy tạo sự kiện trước.</span>';
+  $('toggleLockBtn').textContent = ev && ev.status === 'Mo' ? '🔒 Khoá sự kiện (không cho nhập thêm)' : '🔓 Mở lại sự kiện';
+  $('toggleLockBtn').disabled = $('savePartBtn').disabled = !ev;
+  $('memberList').innerHTML = S.members.map(m => `
+    <div class="row"><span>${esc(m)}</span><button class="del" data-rm="${esc(m)}" title="Ẩn thành viên">✖</button></div>`).join('');
+}
+
+// ===== CHIA TIỀN =====
+function computeSplit() {
+  const ev = curEvent();
+  const parts = ev ? ev.participants : [];
+  const paid = {};
+  S.expenses.forEach(x => paid[x.payer] = (paid[x.payer] || 0) + x.amount);
+  const total = S.expenses.reduce((s, x) => s + x.amount, 0);
+  const share = parts.length ? total / parts.length : 0;
+  const names = [...new Set([...parts, ...Object.keys(paid)])];
+  const rows = names.map(n => {
+    const p = paid[n] || 0, owe = parts.includes(n) ? share : 0;
+    return { name: n, paid: p, owe, bal: p - owe, joined: parts.includes(n) };
+  }).sort((a, b) => b.bal - a.bal);
+
+  // Ghép người nợ -> người được nhận (ít lượt chuyển nhất có thể)
+  const cred = rows.filter(r => r.bal > 0.5).map(r => ({ n: r.name, v: r.bal }));
+  const debt = rows.filter(r => r.bal < -0.5).map(r => ({ n: r.name, v: -r.bal })).sort((a, b) => b.v - a.v);
+  const transfers = [];
+  let i = 0, j = 0;
+  while (i < debt.length && j < cred.length) {
+    const x = Math.min(debt[i].v, cred[j].v);
+    const amt = r1000(x);
+    if (amt > 0) transfers.push({ from: debt[i].n, to: cred[j].n, amount: amt });
+    debt[i].v -= x; cred[j].v -= x;
+    if (debt[i].v < 0.5) i++;
+    if (cred[j].v < 0.5) j++;
+  }
+  return { ev, parts, total, share, rows, transfers };
+}
+
+function renderSplit() {
+  const r = computeSplit();
+  if (!r.ev) return toast('Chưa có sự kiện');
+  if (!r.parts.length) return toast('Chưa tích chọn người tham gia');
+  $('splitSummary').innerHTML = `
+    <div class="row"><span>Tổng chi</span><span class="money">${fmt(r.total)}</span></div>
+    <div class="row"><span>Số người tham gia</span><span class="money">${r.parts.length}</span></div>
+    <div class="row"><span>Mỗi người</span><span class="money">${fmt(r.share)}</span></div>`;
+  $('splitTable').innerHTML = '<tr><th>Tên</th><th>Đã chi</th><th>Phải góp</th><th>Chênh</th></tr>' +
+    r.rows.map(x => `<tr><td>${esc(x.name)}${x.joined ? '' : ' <span class="muted">(không ăn)</span>'}</td>
+      <td>${fmt(x.paid)}</td><td>${fmt(x.owe)}</td>
+      <td class="money ${x.bal >= 0 ? 'pos' : 'neg'}">${x.bal >= 0 ? '+' : ''}${fmt(x.bal)}</td></tr>`).join('');
+  $('transfers').innerHTML = r.transfers.length ? r.transfers.map(t =>
+    `<div class="transfer">👉 <b>${esc(t.from)}</b> chuyển cho <b>${esc(t.to)}</b>: <span class="money">${fmt(t.amount)}</span></div>`).join('')
+    + '<div class="muted">Số tiền chuyển đã làm tròn đến 1.000 đ.</div>'
+    : '<span class="muted">Không ai phải chuyển tiền 🎉</span>';
+  $('splitResult').classList.remove('hidden');
+  S.lastSplit = r;
+}
+
+function splitText(r) {
+  const lines = [`💰 CHIA TIỀN: ${r.ev.name}${r.ev.date ? ' (' + r.ev.date + ')' : ''}`,
+    `Tổng chi: ${fmt(r.total)} | ${r.parts.length} người | Mỗi người: ${fmt(r.share)}`, '', '🧾 Chi tiết:'];
+  S.expenses.forEach(x => lines.push(`- ${x.payer}: ${fmt(x.amount)} (${x.note})`));
+  lines.push('', '👉 Ai chuyển cho ai:');
+  if (r.transfers.length) r.transfers.forEach(t => lines.push(`- ${t.from} ➜ ${t.to}: ${fmt(t.amount)}`));
+  else lines.push('- Không ai phải chuyển 🎉');
+  return lines.join('\n');
+}
+
+// ===== SỰ KIỆN GIAO DIỆN =====
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('active', x === b));
+  ['nhap', 'chia', 'ql'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== b.dataset.tab));
+});
+
+$('eventSelect').onchange = e => load(e.target.value);
+
+$('amount').oninput = e => {
+  const digits = e.target.value.replace(/\D/g, '');
+  e.target.value = digits ? Number(digits).toLocaleString('vi-VN') : '';
+  $('amountHint').textContent = digits && Number(digits) < 1000 ? '⚠️ Số tiền nhỏ hơn 1.000 đ – bạn có gõ thiếu số 0?' : '';
+};
+
+$('expenseForm').onsubmit = async e => {
+  e.preventDefault();
+  const payer = $('payer').value, amount = Number($('amount').value.replace(/\D/g, '')), note = $('note').value.trim();
+  if (!payer) return toast('Chọn tên của bạn');
+  if (!amount) return toast('Nhập số tiền');
+  const btn = $('submitBtn'); btn.disabled = true; btn.textContent = 'Đang lưu…';
+  try {
+    await api('addExpense', { eventId: S.eventId, payer, amount, note }, true);
+    localStorage.setItem('myName', payer);
+    $('amount').value = ''; $('note').value = ''; $('amountHint').textContent = '';
+    toast('✅ Đã lưu ' + fmt(amount));
+    await load(S.eventId);
+  } catch (err) { toast('⚠️ ' + err.message); }
+  btn.disabled = false; btn.textContent = 'Lưu khoản chi';
+};
+
+$('splitBtn').onclick = async () => { await load(S.eventId); renderSplit(); };
+
+$('copyBtn').onclick = async () => {
+  const text = splitText(S.lastSplit);
+  try { await navigator.clipboard.writeText(text); toast('Đã sao chép – dán vào nhóm Zalo nhé'); }
+  catch (e) { prompt('Sao chép nội dung dưới đây:', text); }
+};
+
+$('pinBtn').onclick = async () => {
+  S.pin = $('pinInput').value.trim();
+  try { await api('checkPin', {}, true); sessionStorage.setItem('pin', S.pin); toast('Đã đăng nhập quản lý'); renderAll(); }
+  catch (e) { S.pin = ''; toast('⚠️ ' + e.message); }
+};
+$('logoutBtn').onclick = () => { S.pin = ''; sessionStorage.removeItem('pin'); renderAll(); };
+
+async function adminAction(action, params, okMsg, reloadId) {
+  try { const d = await api(action, params, true); toast(okMsg); await load(reloadId === undefined ? S.eventId : reloadId(d)); }
+  catch (e) { toast('⚠️ ' + e.message); }
+}
+
+$('createEvBtn').onclick = () => {
+  const name = $('evName').value.trim();
+  if (!name) return toast('Nhập tên sự kiện');
+  adminAction('createEvent', { name, date: $('evDate').value }, 'Đã tạo sự kiện', d => d.id);
+  $('evName').value = '';
+};
+$('selectAllBtn').onclick = () => {
+  const boxes = [...document.querySelectorAll('#partChecks input')];
+  const all = boxes.every(b => b.checked);
+  boxes.forEach(b => b.checked = !all);
+};
+$('savePartBtn').onclick = () => {
+  const participants = [...document.querySelectorAll('#partChecks input:checked')].map(b => b.value);
+  adminAction('saveParticipants', { eventId: S.eventId, participants }, `Đã lưu ${participants.length} người tham gia`);
+};
+$('toggleLockBtn').onclick = () => {
+  const ev = curEvent(); if (!ev) return;
+  adminAction('setEventStatus', { eventId: ev.id, status: ev.status === 'Mo' ? 'Khoa' : 'Mo' }, 'Đã cập nhật trạng thái');
+};
+$('addMemberBtn').onclick = () => {
+  const name = $('newMember').value.trim(); if (!name) return;
+  adminAction('addMember', { name }, 'Đã thêm ' + name); $('newMember').value = '';
+};
+document.addEventListener('click', e => {
+  const del = e.target.dataset && e.target.dataset.del;
+  const rm = e.target.dataset && e.target.dataset.rm;
+  if (del && confirm('Xoá khoản chi này?')) adminAction('deleteExpense', { id: del }, 'Đã xoá');
+  if (rm && confirm('Ẩn thành viên "' + rm + '"?')) adminAction('removeMember', { name: rm }, 'Đã ẩn ' + rm);
+});
+
+$('evDate').value = new Date().toISOString().slice(0, 10);
+load();
+</script>
+</body>
+</html>
