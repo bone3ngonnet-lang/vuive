@@ -37,6 +37,9 @@
   .tag { display:inline-block; padding:2px 8px; border-radius:20px; font-size:12px; background:#dcfce7; color:#166534; }
   .tag.lock { background:#fee2e2; color:#991b1b; }
   .transfer { padding:10px; background:var(--soft); border-radius:8px; margin:6px 0; }
+  .transfer.done { background:#dcfce7; }
+  .transfer.done .money { color:var(--ok); }
+  .qrbtn.paybtn { background:var(--ok); border-color:var(--ok); color:#fff; }
   .hidden { display:none; }
   .del { background:none; border:0; color:var(--bad); font-size:18px; }
   #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#111827; color:#fff; padding:10px 16px; border-radius:8px; opacity:0; transition:.3s; z-index:10; max-width:90%; text-align:center; }
@@ -247,6 +250,7 @@ async function load(eventId) {
   try {
     const d = await api('getData', eventId ? { eventId } : {});
     Object.assign(S, d);
+    S.payments = d.payments || [];
     renderAll();
   } catch (e) { $('expenseList').textContent = '⚠️ ' + e.message; toast(e.message); }
 }
@@ -307,7 +311,7 @@ function renderAdmin() {
 
 // ===== CHIA TIỀN =====
 // Tính số dư từng người trong 1 sự kiện
-function calcEvent(ev, expenses) {
+function calcEvent(ev, expenses, payments) {
   const parts = ev ? ev.participants : [];
   const paid = {};
   expenses.forEach(x => paid[x.payer] = (paid[x.payer] || 0) + x.amount);
@@ -318,17 +322,36 @@ function calcEvent(ev, expenses) {
     const p = paid[n] || 0, owe = parts.includes(n) ? share : 0;
     return { name: n, paid: p, owe, bal: p - owe, joined: parts.includes(n) };
   }).sort((a, b) => b.bal - a.bal);
-  return { ev, parts, total, share, rows, expenses };
+  return { ev, parts, total, share, rows, expenses, payments: payments || [] };
 }
 
 function computeSplit() {
-  const r = calcEvent(curEvent(), S.expenses);
+  const r = calcEvent(curEvent(), S.expenses, S.payments);
   r.transfers = settle(r.rows);
   return r;
 }
 
-// Ghép người nợ -> người được nhận (ít lượt chuyển nhất có thể)
+// Người thu/chi trung tâm: ai âm chuyển cho người này, ai dương được người này chuyển lại
+const HUB = (window.APP_CONFIG || {}).HUB || (BANK && BANK.memberName) || '';
+
 function settle(rows) {
+  if (HUB) {
+    const pay = [], back = [];
+    rows.forEach(r => {
+      if (r.name === HUB) return;
+      const amt = r1000(Math.abs(r.bal));
+      if (!amt) return;
+      if (r.bal < 0) pay.push({ from: r.name, to: HUB, amount: amt, person: r.name });
+      else back.push({ from: HUB, to: r.name, amount: amt, person: r.name });
+    });
+    pay.sort((a, b) => b.amount - a.amount); back.sort((a, b) => b.amount - a.amount);
+    return pay.concat(back);
+  }
+  return settleGreedy(rows);
+}
+
+// Dự phòng khi chưa cấu hình HUB: ghép người nợ -> người được nhận
+function settleGreedy(rows) {
   const cred = rows.filter(r => r.bal > 0.5).map(r => ({ n: r.name, v: r.bal })).sort((a, b) => b.v - a.v);
   const debt = rows.filter(r => r.bal < -0.5).map(r => ({ n: r.name, v: -r.bal })).sort((a, b) => b.v - a.v);
   const transfers = [];
@@ -336,7 +359,7 @@ function settle(rows) {
   while (i < debt.length && j < cred.length) {
     const x = Math.min(debt[i].v, cred[j].v);
     const amt = r1000(x);
-    if (amt > 0) transfers.push({ from: debt[i].n, to: cred[j].n, amount: amt });
+    if (amt > 0) transfers.push({ from: debt[i].n, to: cred[j].n, amount: amt, person: debt[i].n });
     debt[i].v -= x; cred[j].v -= x;
     if (debt[i].v < 0.5) i++;
     if (cred[j].v < 0.5) j++;
@@ -344,13 +367,59 @@ function settle(rows) {
   return transfers;
 }
 
-// kind = 'split' (1 sự kiện) hoặc 'sum' (tổng hợp)
-function transfersHtml(transfers, kind) {
-  return transfers.length ? transfers.map((t, k) =>
-    `<div class="transfer">👉 <b>${esc(t.from)}</b> chuyển cho <b>${esc(t.to)}</b>: <span class="money">${fmt(t.amount)}</span>
-      ${BANK && BANK.memberName && t.to === BANK.memberName ? `<br><button class="qrbtn" data-qr="${kind}:${k}">📱 Mã QR kèm số tiền</button>` : ''}</div>`).join('')
-    + '<div class="muted">Số tiền chuyển đã làm tròn đến 1.000 đ.</div>'
-    : '<span class="muted">Không ai phải chuyển tiền 🎉</span>';
+// Các sự kiện mà người này có số dư khác 0
+function relevantEvents(person, evs) {
+  return evs.map(p => ({ p, r: p.rows.find(x => x.name === person) })).filter(o => o.r && Math.abs(o.r.bal) >= 0.5);
+}
+
+// Trạng thái đã chuyển của 1 người trên 1 hoặc nhiều sự kiện
+function payStatus(person, evs) {
+  const rel = relevantEvents(person, evs);
+  let marked = 0, changed = false, time = '';
+  rel.forEach(({ p, r }) => {
+    const pay = (p.payments || []).find(x => x.name === person);
+    if (!pay) return;
+    marked++;
+    if (Math.abs(Number(pay.amount) - Math.round(r.bal)) >= 1) changed = true;
+    if (String(pay.time) > time) time = String(pay.time);
+  });
+  return { done: rel.length > 0 && marked === rel.length, partial: marked > 0 && marked < rel.length, changed, time: time.slice(5, 16) };
+}
+
+// kind = 'split' (1 sự kiện) hoặc 'sum' (tổng hợp); evs = danh sách kết quả từng sự kiện
+function transfersHtml(transfers, kind, evs) {
+  if (!transfers.length) return '<span class="muted">Không ai phải chuyển tiền 🎉</span>';
+  const doneCount = transfers.filter(t => payStatus(t.person, evs).done).length;
+  return `<div style="margin-bottom:6px">Đã xong: <b>${doneCount}/${transfers.length}</b> người</div>`
+    + transfers.map((t, k) => {
+      const st = payStatus(t.person, evs);
+      const qrBtn = !st.done && BANK && BANK.memberName && t.to === BANK.memberName
+        ? `<button class="qrbtn" data-qr="${kind}:${k}">📱 Mã QR kèm số tiền</button>` : '';
+      const payBtn = S.pin
+        ? `<button class="qrbtn ${st.done ? '' : 'paybtn'}" data-pay="${kind}:${k}">${st.done ? '↩️ Bỏ đánh dấu' : '✔️ Đánh dấu đã chuyển'}</button>` : '';
+      return `<div class="transfer ${st.done ? 'done' : ''}">${st.done ? '✅' : '👉'} <b>${esc(t.from)}</b> chuyển cho <b>${esc(t.to)}</b>: <span class="money">${fmt(t.amount)}</span>
+        ${st.done ? `<div class="muted">Đã chuyển · ${esc(st.time)}</div>` : st.partial ? '<div class="muted">⏳ Mới đánh dấu một phần sự kiện</div>' : ''}
+        ${st.changed ? '<div class="neg" style="font-size:13px">⚠️ Số tiền đã thay đổi sau khi đánh dấu – kiểm tra lại</div>' : ''}
+        ${qrBtn || payBtn ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${qrBtn}${payBtn}</div>` : ''}</div>`;
+    }).join('')
+    + '<div class="muted">Số tiền chuyển đã làm tròn đến 1.000 đ.'
+    + (S.pin ? '' : ' Quản lý đăng nhập (tab ⚙️) để đánh dấu đã chuyển.') + '</div>';
+}
+
+async function markPaid(kind, k) {
+  const src = kind === 'sum' ? S.lastSummary : S.lastSplit;
+  if (!src) return;
+  const evs = kind === 'sum' ? src.per : [src];
+  const t = src.transfers[+k];
+  const paid = !payStatus(t.person, evs).done;
+  if (!confirm(paid ? `Xác nhận ${t.from} đã chuyển ${fmt(t.amount)} cho ${t.to}?` : `Bỏ đánh dấu đã chuyển của ${t.person}?`)) return;
+  const items = relevantEvents(t.person, evs).map(({ p, r }) => ({ eventId: p.ev.id, amount: Math.round(r.bal) }));
+  try {
+    await api('setPaid', { name: t.person, paid, items }, true);
+    toast(paid ? '✅ Đã đánh dấu ' + t.person : 'Đã bỏ đánh dấu ' + t.person);
+    if (kind === 'sum') await renderSummary();
+    else { await load(S.eventId); renderSplit(); }
+  } catch (err) { toast('⚠️ ' + err.message); }
 }
 
 function renderSplit() {
@@ -365,7 +434,7 @@ function renderSplit() {
     r.rows.map(x => `<tr><td>${esc(x.name)}${x.joined ? '' : ' <span class="muted">(không ăn)</span>'}</td>
       <td>${fmt(x.paid)}</td><td>${fmt(x.owe)}</td>
       <td class="money ${x.bal >= 0 ? 'pos' : 'neg'}">${x.bal >= 0 ? '+' : ''}${fmt(x.bal)}</td></tr>`).join('');
-  $('transfers').innerHTML = transfersHtml(r.transfers, 'split');
+  $('transfers').innerHTML = transfersHtml(r.transfers, 'split', [r]);
   $('splitResult').classList.remove('hidden');
   S.lastSplit = r;
 }
@@ -390,7 +459,7 @@ async function renderSummary() {
   const btn = $('sumBtn'); btn.disabled = true; btn.textContent = 'Đang tính…';
   try {
     const results = await Promise.all(ids.map(id => api('getData', { eventId: id })));
-    const per = results.map(d => calcEvent(d.events.find(e => e.id === d.eventId), d.expenses));
+    const per = results.map(d => calcEvent(d.events.find(e => e.id === d.eventId), d.expenses, d.payments));
     const totals = {};
     per.forEach(p => p.rows.forEach(r => totals[r.name] = (totals[r.name] || 0) + r.bal));
     const names = Object.keys(totals).sort((a, b) => totals[b] - totals[a]);
@@ -411,7 +480,7 @@ async function renderSummary() {
         const r = p.rows.find(x => x.name === n); return '<td>' + cell(r ? r.bal : 0) + '</td>';
       }).join('') + `<td class="money">${cell(totals[n])}</td></tr>`).join('');
     $('sumLegend').innerHTML = per.map((p, i) => `SK${i + 1} = ${esc(p.ev.name)} (${esc(viDate(p.ev.date))})`).join('<br>');
-    $('sumTransfers').innerHTML = transfersHtml(transfers, 'sum');
+    $('sumTransfers').innerHTML = transfersHtml(transfers, 'sum', per);
     $('sumResult').classList.remove('hidden');
     S.lastSummary = { per, totals, names, transfers };
   } catch (err) { toast('⚠️ ' + err.message); }
@@ -424,7 +493,7 @@ function summaryText(s) {
   lines.push(`Tổng cộng: ${fmt(s.per.reduce((a, p) => a + p.total, 0))}`, '', '📋 Số dư mỗi người (+ được nhận / – phải trả):');
   s.names.forEach(n => { const v = s.totals[n]; if (Math.abs(v) >= 0.5) lines.push(`- ${n}: ${v > 0 ? '+' : '–'}${fmt(Math.abs(v))}`); });
   lines.push('', '👉 Ai chuyển cho ai (gộp 1 lần):');
-  if (s.transfers.length) s.transfers.forEach(t => lines.push(`- ${t.from} ➜ ${t.to}: ${fmt(t.amount)}`));
+  if (s.transfers.length) s.transfers.forEach(t => lines.push(`- ${t.from} ➜ ${t.to}: ${fmt(t.amount)}${payStatus(t.person, s.per).done ? ' ✅ đã chuyển' : ''}`));
   else lines.push('- Không ai phải chuyển 🎉');
   if (BANK && BANK.account) lines.push('', `🏦 Chuyển khoản: ${BANK.bankId} ${BANK.account} – ${BANK.accountName}`);
   return lines.join('\n');
@@ -435,7 +504,7 @@ function splitText(r) {
     `Tổng chi: ${fmt(r.total)} | ${r.parts.length} người | Mỗi người: ${fmt(r.share)}`, '', '🧾 Chi tiết:'];
   S.expenses.forEach(x => lines.push(`- ${x.payer}: ${fmt(x.amount)} (${x.note})`));
   lines.push('', '👉 Ai chuyển cho ai:');
-  if (r.transfers.length) r.transfers.forEach(t => lines.push(`- ${t.from} ➜ ${t.to}: ${fmt(t.amount)}`));
+  if (r.transfers.length) r.transfers.forEach(t => lines.push(`- ${t.from} ➜ ${t.to}: ${fmt(t.amount)}${payStatus(t.person, [r]).done ? ' ✅ đã chuyển' : ''}`));
   else lines.push('- Không ai phải chuyển 🎉');
   if (BANK && BANK.account) lines.push('', `🏦 Chuyển khoản: ${BANK.bankId} ${BANK.account} – ${BANK.accountName}`);
   return lines.join('\n');
@@ -519,6 +588,8 @@ document.addEventListener('click', e => {
   const rm = e.target.dataset && e.target.dataset.rm;
   if (del && confirm('Xoá khoản chi này?')) adminAction('deleteExpense', { id: del }, 'Đã xoá');
   if (rm && confirm('Ẩn thành viên "' + rm + '"?')) adminAction('removeMember', { name: rm }, 'Đã ẩn ' + rm);
+  const pay = e.target.dataset && e.target.dataset.pay;
+  if (pay) { const [kind, k] = pay.split(':'); markPaid(kind, k); }
   const qr = e.target.dataset && e.target.dataset.qr;
   if (qr) {
     const [kind, k] = qr.split(':');

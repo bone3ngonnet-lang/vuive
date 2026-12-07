@@ -10,6 +10,7 @@ window.APP_CONFIG = {
     accountName: 'PHAN THANH HIEN',
     // Tên của chủ tài khoản ĐÚNG NHƯ trong danh sách thành viên của app.
     // Khi ai đó phải chuyển cho người này, app sẽ hiện mã QR có sẵn số tiền.
+    // Người này cũng là "thủ quỹ": ai âm chuyển hết cho người này, ai dương thì người này chuyển lại.
     memberName: 'Phan Thanh Hiển'
   }
 };
