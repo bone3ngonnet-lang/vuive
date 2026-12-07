@@ -12,7 +12,7 @@
   header h1 { margin:0; font-size:19px; }
   header select { margin-top:8px; width:100%; padding:8px; border-radius:8px; border:0; font-size:15px; }
   nav { display:flex; background:#fff; border-bottom:1px solid var(--line); position:sticky; top:96px; z-index:4; }
-  nav button { flex:1; padding:12px 4px; border:0; background:none; font-size:15px; color:var(--muted); border-bottom:3px solid transparent; }
+  nav button { flex:1; padding:12px 2px; border:0; background:none; font-size:14px; color:var(--muted); border-bottom:3px solid transparent; }
   nav button.active { color:var(--main); border-color:var(--main); font-weight:600; }
   main { padding:12px; max-width:640px; margin:0 auto; }
   .card { background:var(--card); border-radius:12px; padding:14px; margin-bottom:12px; box-shadow:0 1px 3px rgba(0,0,0,.08); }
@@ -61,6 +61,7 @@
 <nav>
   <button data-tab="nhap" class="active">✍️ Nhập chi</button>
   <button data-tab="chia">💰 Chia tiền</button>
+  <button data-tab="th">📊 Tổng hợp</button>
   <button data-tab="ql">⚙️ Quản lý</button>
 </nav>
 
@@ -123,6 +124,35 @@
       <button class="btn" id="qrClose">Đóng</button>
     </div>
   </div>
+
+  <!-- TAB TỔNG HỢP -->
+  <section id="tab-th" class="hidden">
+    <div class="card">
+      <h2>Chọn các sự kiện cần gộp</h2>
+      <div class="muted">Mặc định chọn các sự kiện 🟢 đang mở (chưa thanh toán).</div>
+      <div id="sumEvents" style="margin-top:6px"></div>
+      <button class="btn" id="sumBtn">📊 Tổng hợp</button>
+    </div>
+    <div id="sumResult" class="hidden">
+      <div class="card">
+        <h2>Từng sự kiện</h2>
+        <div id="sumWarn" class="neg" style="font-size:14px"></div>
+        <div id="sumPerEvent"></div>
+      </div>
+      <div class="card">
+        <h2>Số dư mỗi người</h2>
+        <div class="muted" style="margin-bottom:6px">+ được nhận lại · – phải trả</div>
+        <div style="overflow-x:auto"><table id="sumTable"></table></div>
+        <div id="sumLegend" class="muted" style="margin-top:8px"></div>
+      </div>
+      <div class="card">
+        <h2>Ai chuyển cho ai (gộp 1 lần)</h2>
+        <div id="sumTransfers"></div>
+        <button class="btn sec" id="sumCopyBtn">📋 Sao chép để gửi Zalo</button>
+        <div class="muted" style="margin-top:8px">💡 Sau khi mọi người đã chuyển xong, vào ⚙️ Quản lý khoá (🔒) các sự kiện này để lần sau không bị tính lại.</div>
+      </div>
+    </div>
+  </section>
 
   <!-- TAB QUẢN LÝ -->
   <section id="tab-ql" class="hidden">
@@ -254,6 +284,7 @@ function renderAll() {
     : 'Chưa chọn ai.';
   $('splitResult').classList.add('hidden');
 
+  renderSumEvents();
   renderAdmin();
 }
 
@@ -275,21 +306,30 @@ function renderAdmin() {
 }
 
 // ===== CHIA TIỀN =====
-function computeSplit() {
-  const ev = curEvent();
+// Tính số dư từng người trong 1 sự kiện
+function calcEvent(ev, expenses) {
   const parts = ev ? ev.participants : [];
   const paid = {};
-  S.expenses.forEach(x => paid[x.payer] = (paid[x.payer] || 0) + x.amount);
-  const total = S.expenses.reduce((s, x) => s + x.amount, 0);
+  expenses.forEach(x => paid[x.payer] = (paid[x.payer] || 0) + x.amount);
+  const total = expenses.reduce((s, x) => s + x.amount, 0);
   const share = parts.length ? total / parts.length : 0;
   const names = [...new Set([...parts, ...Object.keys(paid)])];
   const rows = names.map(n => {
     const p = paid[n] || 0, owe = parts.includes(n) ? share : 0;
     return { name: n, paid: p, owe, bal: p - owe, joined: parts.includes(n) };
   }).sort((a, b) => b.bal - a.bal);
+  return { ev, parts, total, share, rows, expenses };
+}
 
-  // Ghép người nợ -> người được nhận (ít lượt chuyển nhất có thể)
-  const cred = rows.filter(r => r.bal > 0.5).map(r => ({ n: r.name, v: r.bal }));
+function computeSplit() {
+  const r = calcEvent(curEvent(), S.expenses);
+  r.transfers = settle(r.rows);
+  return r;
+}
+
+// Ghép người nợ -> người được nhận (ít lượt chuyển nhất có thể)
+function settle(rows) {
+  const cred = rows.filter(r => r.bal > 0.5).map(r => ({ n: r.name, v: r.bal })).sort((a, b) => b.v - a.v);
   const debt = rows.filter(r => r.bal < -0.5).map(r => ({ n: r.name, v: -r.bal })).sort((a, b) => b.v - a.v);
   const transfers = [];
   let i = 0, j = 0;
@@ -301,7 +341,16 @@ function computeSplit() {
     if (debt[i].v < 0.5) i++;
     if (cred[j].v < 0.5) j++;
   }
-  return { ev, parts, total, share, rows, transfers };
+  return transfers;
+}
+
+// kind = 'split' (1 sự kiện) hoặc 'sum' (tổng hợp)
+function transfersHtml(transfers, kind) {
+  return transfers.length ? transfers.map((t, k) =>
+    `<div class="transfer">👉 <b>${esc(t.from)}</b> chuyển cho <b>${esc(t.to)}</b>: <span class="money">${fmt(t.amount)}</span>
+      ${BANK && BANK.memberName && t.to === BANK.memberName ? `<br><button class="qrbtn" data-qr="${kind}:${k}">📱 Mã QR kèm số tiền</button>` : ''}</div>`).join('')
+    + '<div class="muted">Số tiền chuyển đã làm tròn đến 1.000 đ.</div>'
+    : '<span class="muted">Không ai phải chuyển tiền 🎉</span>';
 }
 
 function renderSplit() {
@@ -316,13 +365,69 @@ function renderSplit() {
     r.rows.map(x => `<tr><td>${esc(x.name)}${x.joined ? '' : ' <span class="muted">(không ăn)</span>'}</td>
       <td>${fmt(x.paid)}</td><td>${fmt(x.owe)}</td>
       <td class="money ${x.bal >= 0 ? 'pos' : 'neg'}">${x.bal >= 0 ? '+' : ''}${fmt(x.bal)}</td></tr>`).join('');
-  $('transfers').innerHTML = r.transfers.length ? r.transfers.map((t, k) =>
-    `<div class="transfer">👉 <b>${esc(t.from)}</b> chuyển cho <b>${esc(t.to)}</b>: <span class="money">${fmt(t.amount)}</span>
-      ${BANK && BANK.memberName && t.to === BANK.memberName ? `<br><button class="qrbtn" data-qr="${k}">📱 Mã QR kèm số tiền</button>` : ''}</div>`).join('')
-    + '<div class="muted">Số tiền chuyển đã làm tròn đến 1.000 đ.</div>'
-    : '<span class="muted">Không ai phải chuyển tiền 🎉</span>';
+  $('transfers').innerHTML = transfersHtml(r.transfers, 'split');
   $('splitResult').classList.remove('hidden');
   S.lastSplit = r;
+}
+
+// ===== TỔNG HỢP NHIỀU SỰ KIỆN =====
+function renderSumEvents() {
+  // Mặc định tích các sự kiện đang mở; sự kiện mới tạo cũng tự được tích
+  if (!S.sumSel) S.sumSel = new Set();
+  if (!S.sumKnown) S.sumKnown = new Set();
+  S.events.forEach(e => {
+    if (!S.sumKnown.has(e.id)) { S.sumKnown.add(e.id); if (e.status === 'Mo') S.sumSel.add(e.id); }
+  });
+  $('sumEvents').innerHTML = S.events.length ? S.events.map(e => `
+    <label class="chk"><input type="checkbox" data-sum="${esc(e.id)}" ${S.sumSel.has(e.id) ? 'checked' : ''}>
+      <span>${e.status === 'Mo' ? '🟢' : '🔒'} ${esc(e.name)}<br><span class="muted">${esc(viDate(e.date))}</span></span></label>`).join('')
+    : '<span class="muted">Chưa có sự kiện.</span>';
+}
+
+async function renderSummary() {
+  const ids = S.events.filter(e => S.sumSel && S.sumSel.has(e.id)).map(e => e.id);
+  if (!ids.length) return toast('Hãy tích chọn ít nhất 1 sự kiện');
+  const btn = $('sumBtn'); btn.disabled = true; btn.textContent = 'Đang tính…';
+  try {
+    const results = await Promise.all(ids.map(id => api('getData', { eventId: id })));
+    const per = results.map(d => calcEvent(d.events.find(e => e.id === d.eventId), d.expenses));
+    const totals = {};
+    per.forEach(p => p.rows.forEach(r => totals[r.name] = (totals[r.name] || 0) + r.bal));
+    const names = Object.keys(totals).sort((a, b) => totals[b] - totals[a]);
+    const transfers = settle(names.map(n => ({ name: n, bal: totals[n] })));
+    const noPart = per.filter(p => !p.parts.length && p.total > 0);
+
+    $('sumWarn').innerHTML = noPart.length
+      ? '⚠️ Chưa tích người tham gia: ' + noPart.map(p => esc(p.ev.name)).join(', ') : '';
+    $('sumPerEvent').innerHTML = per.map(p => `
+      <div class="row"><div><b>${esc(p.ev.name)}</b><div class="muted">${esc(viDate(p.ev.date))} · ${p.parts.length} người</div></div>
+      <div style="text-align:right"><span class="money">${fmt(p.total)}</span><div class="muted">${fmt(p.share)}/người</div></div></div>`).join('')
+      + `<div class="total">Tổng ${per.length} sự kiện: ${fmt(per.reduce((s, p) => s + p.total, 0))}</div>`;
+
+    const cell = v => Math.abs(v) < 0.5 ? '<span class="muted">–</span>'
+      : `<span class="${v > 0 ? 'pos' : 'neg'}">${v > 0 ? '+' : ''}${fmt(v)}</span>`;
+    $('sumTable').innerHTML = '<tr><th>Tên</th>' + per.map((p, i) => `<th title="${esc(p.ev.name)}">SK${i + 1}</th>`).join('') + '<th>Tổng</th></tr>'
+      + names.map(n => '<tr><td>' + esc(n) + '</td>' + per.map(p => {
+        const r = p.rows.find(x => x.name === n); return '<td>' + cell(r ? r.bal : 0) + '</td>';
+      }).join('') + `<td class="money">${cell(totals[n])}</td></tr>`).join('');
+    $('sumLegend').innerHTML = per.map((p, i) => `SK${i + 1} = ${esc(p.ev.name)} (${esc(viDate(p.ev.date))})`).join('<br>');
+    $('sumTransfers').innerHTML = transfersHtml(transfers, 'sum');
+    $('sumResult').classList.remove('hidden');
+    S.lastSummary = { per, totals, names, transfers };
+  } catch (err) { toast('⚠️ ' + err.message); }
+  btn.disabled = false; btn.textContent = '📊 Tổng hợp';
+}
+
+function summaryText(s) {
+  const lines = [`📊 TỔNG HỢP ${s.per.length} SỰ KIỆN`];
+  s.per.forEach(p => lines.push(`- ${p.ev.name} (${viDate(p.ev.date)}): ${fmt(p.total)}, ${p.parts.length} người, ${fmt(p.share)}/người`));
+  lines.push(`Tổng cộng: ${fmt(s.per.reduce((a, p) => a + p.total, 0))}`, '', '📋 Số dư mỗi người (+ được nhận / – phải trả):');
+  s.names.forEach(n => { const v = s.totals[n]; if (Math.abs(v) >= 0.5) lines.push(`- ${n}: ${v > 0 ? '+' : '–'}${fmt(Math.abs(v))}`); });
+  lines.push('', '👉 Ai chuyển cho ai (gộp 1 lần):');
+  if (s.transfers.length) s.transfers.forEach(t => lines.push(`- ${t.from} ➜ ${t.to}: ${fmt(t.amount)}`));
+  else lines.push('- Không ai phải chuyển 🎉');
+  if (BANK && BANK.account) lines.push('', `🏦 Chuyển khoản: ${BANK.bankId} ${BANK.account} – ${BANK.accountName}`);
+  return lines.join('\n');
 }
 
 function splitText(r) {
@@ -339,7 +444,7 @@ function splitText(r) {
 // ===== SỰ KIỆN GIAO DIỆN =====
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('active', x === b));
-  ['nhap', 'chia', 'ql'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== b.dataset.tab));
+  ['nhap', 'chia', 'th', 'ql'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== b.dataset.tab));
 });
 
 $('eventSelect').onchange = e => load(e.target.value);
@@ -415,13 +520,31 @@ document.addEventListener('click', e => {
   if (del && confirm('Xoá khoản chi này?')) adminAction('deleteExpense', { id: del }, 'Đã xoá');
   if (rm && confirm('Ẩn thành viên "' + rm + '"?')) adminAction('removeMember', { name: rm }, 'Đã ẩn ' + rm);
   const qr = e.target.dataset && e.target.dataset.qr;
-  if (qr !== undefined && S.lastSplit) {
-    const t = S.lastSplit.transfers[+qr];
-    $('qrModalTitle').textContent = `${t.from} → ${t.to}: ${fmt(t.amount)}`;
-    $('qrModalImg').src = vietQrUrl(t.amount, noAccent(`${t.from} chuyen tien ${S.lastSplit.ev.name}`).slice(0, 50));
-    $('qrModal').classList.remove('hidden');
+  if (qr) {
+    const [kind, k] = qr.split(':');
+    const src = kind === 'sum' ? S.lastSummary : S.lastSplit;
+    if (src) {
+      const t = src.transfers[+k];
+      const info = kind === 'sum' ? `${t.from} chuyen tien ${src.per.length} su kien` : `${t.from} chuyen tien ${src.ev.name}`;
+      $('qrModalTitle').textContent = `${t.from} → ${t.to}: ${fmt(t.amount)}`;
+      $('qrModalImg').src = vietQrUrl(t.amount, noAccent(info).slice(0, 50));
+      $('qrModal').classList.remove('hidden');
+    }
   }
 });
+document.addEventListener('change', e => {
+  const id = e.target.dataset && e.target.dataset.sum;
+  if (!id) return;
+  if (!S.sumSel) S.sumSel = new Set();
+  e.target.checked ? S.sumSel.add(id) : S.sumSel.delete(id);
+  $('sumResult').classList.add('hidden');
+});
+$('sumBtn').onclick = renderSummary;
+$('sumCopyBtn').onclick = async () => {
+  const text = summaryText(S.lastSummary);
+  try { await navigator.clipboard.writeText(text); toast('Đã sao chép – dán vào nhóm Zalo nhé'); }
+  catch (e) { prompt('Sao chép nội dung dưới đây:', text); }
+};
 $('qrClose').onclick = () => $('qrModal').classList.add('hidden');
 
 // Mã QR tĩnh
