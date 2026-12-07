@@ -152,6 +152,7 @@ function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add
 async function api(action, params = {}, post = false) {
   if (!API || API.indexOf('http') !== 0) throw new Error('Chưa cấu hình API_URL trong config.js');
   let res;
+  try {
   if (post) {
     res = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify(Object.assign({ action, pin: S.pin }, params)) });
@@ -159,7 +160,12 @@ async function api(action, params = {}, post = false) {
     const q = new URLSearchParams(Object.assign({ action }, params));
     res = await fetch(API + '?' + q.toString());
   }
-  const j = await res.json();
+  } catch (e) {
+    throw new Error('Không kết nối được máy chủ. Kiểm tra mạng, hoặc Apps Script chưa deploy với quyền "Bất kỳ ai (Anyone)".');
+  }
+  let j;
+  try { j = await res.json(); }
+  catch (e) { throw new Error('Máy chủ trả về sai định dạng – kiểm tra lại URL /exec và quyền "Bất kỳ ai".'); }
   if (!j.ok) throw new Error(j.error || 'Lỗi không xác định');
   return j.data;
 }
