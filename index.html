@@ -193,10 +193,30 @@
     </div>
   </section>
 </main>
+<footer style="text-align:center;padding:8px 12px 28px;font-size:13px;color:var(--muted)">
+  <div id="verLine">Giao diện v… · Máy chủ: đang kiểm tra…</div>
+  <details style="margin-top:6px;display:inline-block;text-align:left">
+    <summary style="cursor:pointer;text-align:center">Lịch sử cập nhật</summary>
+    <div id="changelog" style="margin-top:6px"></div>
+  </details>
+</footer>
 <div id="toast"></div>
 
 <script src="config.js"></script>
 <script>
+// ====== PHIÊN BẢN GIAO DIỆN ======
+// Tăng số này mỗi lần sửa index.html và ghi thay đổi vào CHANGELOG
+const APP_VERSION = '1.6';
+const CHANGELOG = [
+  ['1.6', '08/12/2026', 'Hiện số phiên bản giao diện và máy chủ'],
+  ['1.5', '08/12/2026', 'Sắp xếp sự kiện theo ngày, gần nhất lên trên'],
+  ['1.4', '08/12/2026', 'Nút đánh dấu đã chuyển; mọi khoản chuyển qua thủ quỹ'],
+  ['1.3', '08/12/2026', 'Tab Tổng hợp nhiều sự kiện'],
+  ['1.2', '08/12/2026', 'Mã QR chuyển tiền, hiện thứ trong tuần'],
+  ['1.1', '08/12/2026', 'Giao diện màu xanh'],
+  ['1.0', '08/12/2026', 'Bản đầu tiên'],
+];
+
 const API = (window.APP_CONFIG || {}).API_URL || '';
 const S = { members: [], events: [], expenses: [], eventId: null, pin: sessionStorage.getItem('pin') || '' };
 const $ = id => document.getElementById(id);
@@ -244,15 +264,32 @@ async function api(action, params = {}, post = false) {
   return j.data;
 }
 
-const curEvent = () => S.events.find(e => e.id === S.eventId);
+function renderVersion(serverVer) {
+  const sv = serverVer ? 'v' + serverVer : 'bản cũ (chưa có số phiên bản)';
+  $('verLine').innerHTML = `Giao diện <b>v${APP_VERSION}</b> · Máy chủ <b class="${serverVer ? '' : 'neg'}">${esc(sv)}</b>`;
+}
+
+// Sắp xếp sự kiện: ngày gần nhất lên trên; cùng ngày thì sự kiện tạo sau lên trên; chưa có ngày xuống cuối
+function sortEvents(list) {
+  return list.sort((a, b) =>
+    String(b.date || '').localeCompare(String(a.date || '')) ||
+    String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+}
+
+const curEvent = () =>S.events.find(e => e.id === S.eventId);
 
 async function load(eventId) {
   try {
     const d = await api('getData', eventId ? { eventId } : {});
     Object.assign(S, d);
     S.payments = d.payments || [];
+    renderVersion(d.version);
+    sortEvents(S.events);
     renderAll();
-  } catch (e) { $('expenseList').textContent = '⚠️ ' + e.message; toast(e.message); }
+  } catch (e) {
+    $('expenseList').textContent = '⚠️ ' + e.message; toast(e.message);
+    $('verLine').innerHTML = `Giao diện <b>v${APP_VERSION}</b> · Máy chủ: <span class="neg">không kết nối được</span>`;
+  }
 }
 
 function renderAll() {
@@ -629,6 +666,8 @@ if (BANK && BANK.image) {
 // Hiện "Thứ mấy" khi chọn ngày
 const showThu = () => $('evDateHint').textContent = $('evDate').value ? '📅 ' + viDate($('evDate').value) : '';
 $('evDate').oninput = $('evDate').onchange = showThu;
+$('changelog').innerHTML = CHANGELOG.map(c => `<div><b>v${c[0]}</b> (${c[1]}): ${esc(c[2])}</div>`).join('');
+$('verLine').innerHTML = `Giao diện <b>v${APP_VERSION}</b> · Máy chủ: đang kiểm tra…`;
 const td = new Date();
 $('evDate').value = `${td.getFullYear()}-${String(td.getMonth() + 1).padStart(2, '0')}-${String(td.getDate()).padStart(2, '0')}`;
 showThu();
