@@ -42,6 +42,15 @@
   #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#111827; color:#fff; padding:10px 16px; border-radius:8px; opacity:0; transition:.3s; z-index:10; max-width:90%; text-align:center; }
   #toast.show { opacity:1; }
   .inline { display:flex; gap:8px; } .inline input { flex:1; }
+  .plist { margin:0; padding-left:22px; } .plist li { padding:5px 0; border-bottom:1px dashed #eee; }
+  .plist li:last-child { border-bottom:0; }
+  .qrbox { text-align:center; }
+  .qrbox img { width:100%; max-width:300px; border-radius:12px; }
+  .qrbtn { margin-top:6px; background:#fff; border:1px solid var(--main); color:var(--main); border-radius:8px; padding:5px 10px; font-size:13px; }
+  #qrModal { position:fixed; inset:0; background:rgba(0,0,0,.7); display:flex; align-items:center; justify-content:center; z-index:20; padding:16px; }
+  #qrModal.hidden { display:none; }
+  #qrModal .box { background:#fff; border-radius:14px; padding:16px; text-align:center; max-width:360px; width:100%; }
+  #qrModal img { width:100%; border-radius:8px; }
 </style>
 </head>
 <body>
@@ -99,7 +108,21 @@
         <button class="btn sec" id="copyBtn">📋 Sao chép để gửi Zalo</button>
       </div>
     </div>
+    <div class="card qrbox hidden" id="qrCard">
+      <h2>📱 Mã QR chuyển tiền</h2>
+      <img id="qrImg" alt="Mã QR chuyển khoản">
+      <div id="qrInfo" class="muted" style="margin-top:6px"></div>
+      <a class="btn sec" id="qrDownload" download="ma-qr-chuyen-tien.jpg">⬇️ Tải ảnh QR</a>
+    </div>
   </section>
+  <div id="qrModal" class="hidden">
+    <div class="box">
+      <div id="qrModalTitle" style="font-weight:600;margin-bottom:8px"></div>
+      <img id="qrModalImg" alt="QR có số tiền">
+      <div class="muted" style="margin-top:6px">Mở app ngân hàng → Quét QR (số tiền đã điền sẵn)</div>
+      <button class="btn" id="qrClose">Đóng</button>
+    </div>
+  </div>
 
   <!-- TAB QUẢN LÝ -->
   <section id="tab-ql" class="hidden">
@@ -115,6 +138,7 @@
         <input id="evName" placeholder="vd: Lẩu dê tối thứ 7">
         <label>Ngày</label>
         <input id="evDate" type="date">
+        <div id="evDateHint" class="muted" style="margin-top:4px;font-weight:600;color:var(--main)"></div>
         <button class="btn" id="createEvBtn">➕ Tạo sự kiện</button>
       </div>
       <div class="card">
@@ -146,6 +170,23 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = n => Math.round(n).toLocaleString('vi-VN') + ' đ';
 const r1000 = n => Math.round(n / 1000) * 1000;
+const BANK = (window.APP_CONFIG || {}).BANK || null;
+
+// "2026-12-12" -> "Thứ 7, 12/12/2026"
+function viDate(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '');
+  if (!m) return iso || '';
+  const d = new Date(+m[1], +m[2] - 1, +m[3]);
+  const thu = ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'][d.getDay()];
+  return `${thu}, ${m[3]}/${m[2]}/${m[1]}`;
+}
+
+// Mã QR VietQR có sẵn số tiền + nội dung
+function vietQrUrl(amount, info) {
+  return `https://img.vietqr.io/image/${encodeURIComponent(BANK.bankId)}-${encodeURIComponent(BANK.account)}-compact2.png`
+    + `?amount=${amount}&addInfo=${encodeURIComponent(info)}&accountName=${encodeURIComponent(BANK.accountName || '')}`;
+}
+function noAccent(s) { return String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D'); }
 
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2600); }
 
@@ -183,7 +224,7 @@ async function load(eventId) {
 function renderAll() {
   // Chọn sự kiện
   $('eventSelect').innerHTML = S.events.length
-    ? S.events.map(e => `<option value="${esc(e.id)}" ${e.id === S.eventId ? 'selected' : ''}>${e.status === 'Mo' ? '🟢' : '🔒'} ${esc(e.name)}${e.date ? ' – ' + esc(e.date) : ''}</option>`).join('')
+    ? S.events.map(e => `<option value="${esc(e.id)}" ${e.id === S.eventId ? 'selected' : ''}>${e.status === 'Mo' ? '🟢' : '🔒'} ${esc(e.name)}${e.date ? ' – ' + esc(viDate(e.date)) : ''}</option>`).join('')
     : '<option>Chưa có sự kiện – vào ⚙️ Quản lý để tạo</option>';
 
   // Tên người chi (nhớ lựa chọn lần trước)
@@ -208,7 +249,9 @@ function renderAll() {
   // Người tham gia
   const parts = ev ? ev.participants : [];
   $('partCount').textContent = parts.length;
-  $('partList').textContent = parts.length ? parts.join(', ') : 'Chưa chọn ai.';
+  $('partList').innerHTML = parts.length
+    ? '<ol class="plist">' + parts.map(p => `<li>${esc(p)}</li>`).join('') + '</ol>'
+    : 'Chưa chọn ai.';
   $('splitResult').classList.add('hidden');
 
   renderAdmin();
@@ -273,8 +316,9 @@ function renderSplit() {
     r.rows.map(x => `<tr><td>${esc(x.name)}${x.joined ? '' : ' <span class="muted">(không ăn)</span>'}</td>
       <td>${fmt(x.paid)}</td><td>${fmt(x.owe)}</td>
       <td class="money ${x.bal >= 0 ? 'pos' : 'neg'}">${x.bal >= 0 ? '+' : ''}${fmt(x.bal)}</td></tr>`).join('');
-  $('transfers').innerHTML = r.transfers.length ? r.transfers.map(t =>
-    `<div class="transfer">👉 <b>${esc(t.from)}</b> chuyển cho <b>${esc(t.to)}</b>: <span class="money">${fmt(t.amount)}</span></div>`).join('')
+  $('transfers').innerHTML = r.transfers.length ? r.transfers.map((t, k) =>
+    `<div class="transfer">👉 <b>${esc(t.from)}</b> chuyển cho <b>${esc(t.to)}</b>: <span class="money">${fmt(t.amount)}</span>
+      ${BANK && BANK.memberName && t.to === BANK.memberName ? `<br><button class="qrbtn" data-qr="${k}">📱 Mã QR kèm số tiền</button>` : ''}</div>`).join('')
     + '<div class="muted">Số tiền chuyển đã làm tròn đến 1.000 đ.</div>'
     : '<span class="muted">Không ai phải chuyển tiền 🎉</span>';
   $('splitResult').classList.remove('hidden');
@@ -282,12 +326,13 @@ function renderSplit() {
 }
 
 function splitText(r) {
-  const lines = [`💰 CHIA TIỀN: ${r.ev.name}${r.ev.date ? ' (' + r.ev.date + ')' : ''}`,
+  const lines = [`💰 CHIA TIỀN: ${r.ev.name}${r.ev.date ? ' (' + viDate(r.ev.date) + ')' : ''}`,
     `Tổng chi: ${fmt(r.total)} | ${r.parts.length} người | Mỗi người: ${fmt(r.share)}`, '', '🧾 Chi tiết:'];
   S.expenses.forEach(x => lines.push(`- ${x.payer}: ${fmt(x.amount)} (${x.note})`));
   lines.push('', '👉 Ai chuyển cho ai:');
   if (r.transfers.length) r.transfers.forEach(t => lines.push(`- ${t.from} ➜ ${t.to}: ${fmt(t.amount)}`));
   else lines.push('- Không ai phải chuyển 🎉');
+  if (BANK && BANK.account) lines.push('', `🏦 Chuyển khoản: ${BANK.bankId} ${BANK.account} – ${BANK.accountName}`);
   return lines.join('\n');
 }
 
@@ -369,9 +414,30 @@ document.addEventListener('click', e => {
   const rm = e.target.dataset && e.target.dataset.rm;
   if (del && confirm('Xoá khoản chi này?')) adminAction('deleteExpense', { id: del }, 'Đã xoá');
   if (rm && confirm('Ẩn thành viên "' + rm + '"?')) adminAction('removeMember', { name: rm }, 'Đã ẩn ' + rm);
+  const qr = e.target.dataset && e.target.dataset.qr;
+  if (qr !== undefined && S.lastSplit) {
+    const t = S.lastSplit.transfers[+qr];
+    $('qrModalTitle').textContent = `${t.from} → ${t.to}: ${fmt(t.amount)}`;
+    $('qrModalImg').src = vietQrUrl(t.amount, noAccent(`${t.from} chuyen tien ${S.lastSplit.ev.name}`).slice(0, 50));
+    $('qrModal').classList.remove('hidden');
+  }
 });
+$('qrClose').onclick = () => $('qrModal').classList.add('hidden');
 
-$('evDate').value = new Date().toISOString().slice(0, 10);
+// Mã QR tĩnh
+if (BANK && BANK.image) {
+  $('qrImg').src = BANK.image;
+  $('qrDownload').href = BANK.image;
+  $('qrInfo').textContent = `${BANK.bankId} · ${BANK.account} · ${BANK.accountName}`;
+  $('qrCard').classList.remove('hidden');
+}
+
+// Hiện "Thứ mấy" khi chọn ngày
+const showThu = () => $('evDateHint').textContent = $('evDate').value ? '📅 ' + viDate($('evDate').value) : '';
+$('evDate').oninput = $('evDate').onchange = showThu;
+const td = new Date();
+$('evDate').value = `${td.getFullYear()}-${String(td.getMonth() + 1).padStart(2, '0')}-${String(td.getDate()).padStart(2, '0')}`;
+showThu();
 load();
 </script>
 </body>
