@@ -203,8 +203,9 @@
 <script>
 // ====== PHIÊN BẢN GIAO DIỆN ======
 // Tăng số này mỗi lần sửa index.html và ghi thay đổi vào CHANGELOG
-const APP_VERSION = '1.8';
+const APP_VERSION = '1.9';
 const CHANGELOG = [ // chỉ ghi chú cho người sửa code, không hiện trên trang
+  ['1.9', '08/12/2026', 'Tổng hợp: trừ các sự kiện đã đánh dấu đã chuyển, chỉ hiện số còn lại'],
   ['1.8', '08/12/2026', 'Dòng chọn sự kiện màu đỏ cho dễ thấy'],
   ['1.7', '08/12/2026', 'Nhãn chọn sự kiện; bảng chuyển tiền gộp lên đầu tab Tổng hợp; ẩn lịch sử cập nhật'],
   ['1.6', '08/12/2026', 'Hiện số phiên bản giao diện và máy chủ'],
@@ -422,6 +423,18 @@ function payStatus(person, evs) {
   return { done: rel.length > 0 && marked === rel.length, partial: marked > 0 && marked < rel.length, changed, time: time.slice(5, 16) };
 }
 
+const isMarked = (person, p) => (p.payments || []).some(x => x.name === person);
+
+// Tổng số dư của người này ở các sự kiện CHƯA đánh dấu đã chuyển
+function unpaidBal(person, evs) {
+  return relevantEvents(person, evs).reduce((s, { p, r }) => s + (isMarked(person, p) ? 0 : r.bal), 0);
+}
+
+// Tổng số dư của người này ở các sự kiện ĐÃ đánh dấu đã chuyển
+function paidBal(person, evs) {
+  return relevantEvents(person, evs).reduce((s, { p, r }) => s + (isMarked(person, p) ? r.bal : 0), 0);
+}
+
 // kind = 'split' (1 sự kiện) hoặc 'sum' (tổng hợp); evs = danh sách kết quả từng sự kiện
 function transfersHtml(transfers, kind, evs) {
   if (!transfers.length) return '<span class="muted">Không ai phải chuyển tiền 🎉</span>';
@@ -434,7 +447,7 @@ function transfersHtml(transfers, kind, evs) {
       const payBtn = S.pin
         ? `<button class="qrbtn ${st.done ? '' : 'paybtn'}" data-pay="${kind}:${k}">${st.done ? '↩️ Bỏ đánh dấu' : '✔️ Đánh dấu đã chuyển'}</button>` : '';
       return `<div class="transfer ${st.done ? 'done' : ''}">${st.done ? '✅' : '👉'} <b>${esc(t.from)}</b> chuyển cho <b>${esc(t.to)}</b>: <span class="money">${fmt(t.amount)}</span>
-        ${st.done ? `<div class="muted">Đã chuyển · ${esc(st.time)}</div>` : st.partial ? '<div class="muted">⏳ Mới đánh dấu một phần sự kiện</div>' : ''}
+        ${st.done ? `<div class="muted">Đã chuyển · ${esc(st.time)}</div>` : st.partial ? `<div class="muted">⏳ Đã chuyển trước ${fmt(r1000(Math.abs(paidBal(t.person, evs))))} ở sự kiện khác – số trên là phần còn lại</div>` : ''}
         ${st.changed ? '<div class="neg" style="font-size:13px">⚠️ Số tiền đã thay đổi sau khi đánh dấu – kiểm tra lại</div>' : ''}
         ${qrBtn || payBtn ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${qrBtn}${payBtn}</div>` : ''}</div>`;
     }).join('')
@@ -449,7 +462,8 @@ async function markPaid(kind, k) {
   const t = src.transfers[+k];
   const paid = !payStatus(t.person, evs).done;
   if (!confirm(paid ? `Xác nhận ${t.from} đã chuyển ${fmt(t.amount)} cho ${t.to}?` : `Bỏ đánh dấu đã chuyển của ${t.person}?`)) return;
-  const items = relevantEvents(t.person, evs).map(({ p, r }) => ({ eventId: p.ev.id, amount: Math.round(r.bal) }));
+  // Khi đánh dấu: chỉ ghi các sự kiện chưa đánh dấu (giữ nguyên thời gian của lần chuyển trước)
+  const items = relevantEvents(t.person, evs).filter(({ p }) => !paid || !isMarked(t.person, p)).map(({ p, r }) => ({ eventId: p.ev.id, amount: Math.round(r.bal) }));
   try {
     await api('setPaid', { name: t.person, paid, items }, true);
     toast(paid ? '✅ Đã đánh dấu ' + t.person : 'Đã bỏ đánh dấu ' + t.person);
@@ -499,7 +513,10 @@ async function renderSummary() {
     const totals = {};
     per.forEach(p => p.rows.forEach(r => totals[r.name] = (totals[r.name] || 0) + r.bal));
     const names = Object.keys(totals).sort((a, b) => totals[b] - totals[a]);
-    const transfers = settle(names.map(n => ({ name: n, bal: totals[n] })));
+    // Số còn phải chuyển = tổng các sự kiện CHƯA đánh dấu đã chuyển.
+    // Nếu đã đánh dấu hết thì giữ tổng đầy đủ để vẫn hiện dòng ✅ (và nút bỏ đánh dấu).
+    const due = n => payStatus(n, per).done ? totals[n] : unpaidBal(n, per);
+    const transfers = settle(names.map(n => ({ name: n, bal: due(n) })));
     const noPart = per.filter(p => !p.parts.length && p.total > 0);
 
     $('sumWarn').innerHTML = noPart.length
