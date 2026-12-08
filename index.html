@@ -59,7 +59,8 @@
 <body>
 <header>
   <h1>🎉 Vui vẻ cuối tuần</h1>
-  <select id="eventSelect"></select>
+  <label for="eventSelect" style="display:block;margin-top:8px;font-size:14px;opacity:.95">📅 Chọn sự kiện (ngày nhậu)</label>
+  <select id="eventSelect" style="margin-top:4px"></select>
 </header>
 <nav>
   <button data-tab="nhap" class="active">✍️ Nhập chi</button>
@@ -138,6 +139,12 @@
     </div>
     <div id="sumResult" class="hidden">
       <div class="card">
+        <h2>Ai chuyển cho ai (gộp 1 lần)</h2>
+        <div id="sumTransfers"></div>
+        <button class="btn sec" id="sumCopyBtn">📋 Sao chép để gửi Zalo</button>
+        <div class="muted" style="margin-top:8px">💡 Sau khi mọi người đã chuyển xong, vào ⚙️ Quản lý khoá (🔒) các sự kiện này để lần sau không bị tính lại.</div>
+      </div>
+      <div class="card">
         <h2>Từng sự kiện</h2>
         <div id="sumWarn" class="neg" style="font-size:14px"></div>
         <div id="sumPerEvent"></div>
@@ -147,12 +154,6 @@
         <div class="muted" style="margin-bottom:6px">+ được nhận lại · – phải trả</div>
         <div style="overflow-x:auto"><table id="sumTable"></table></div>
         <div id="sumLegend" class="muted" style="margin-top:8px"></div>
-      </div>
-      <div class="card">
-        <h2>Ai chuyển cho ai (gộp 1 lần)</h2>
-        <div id="sumTransfers"></div>
-        <button class="btn sec" id="sumCopyBtn">📋 Sao chép để gửi Zalo</button>
-        <div class="muted" style="margin-top:8px">💡 Sau khi mọi người đã chuyển xong, vào ⚙️ Quản lý khoá (🔒) các sự kiện này để lần sau không bị tính lại.</div>
       </div>
     </div>
   </section>
@@ -195,10 +196,6 @@
 </main>
 <footer style="text-align:center;padding:8px 12px 28px;font-size:13px;color:var(--muted)">
   <div id="verLine">Giao diện v… · Máy chủ: đang kiểm tra…</div>
-  <details style="margin-top:6px;display:inline-block;text-align:left">
-    <summary style="cursor:pointer;text-align:center">Lịch sử cập nhật</summary>
-    <div id="changelog" style="margin-top:6px"></div>
-  </details>
 </footer>
 <div id="toast"></div>
 
@@ -206,8 +203,9 @@
 <script>
 // ====== PHIÊN BẢN GIAO DIỆN ======
 // Tăng số này mỗi lần sửa index.html và ghi thay đổi vào CHANGELOG
-const APP_VERSION = '1.6';
-const CHANGELOG = [
+const APP_VERSION = '1.7';
+const CHANGELOG = [ // chỉ ghi chú cho người sửa code, không hiện trên trang
+  ['1.7', '08/12/2026', 'Nhãn chọn sự kiện; bảng chuyển tiền gộp lên đầu tab Tổng hợp; ẩn lịch sử cập nhật'],
   ['1.6', '08/12/2026', 'Hiện số phiên bản giao diện và máy chủ'],
   ['1.5', '08/12/2026', 'Sắp xếp sự kiện theo ngày, gần nhất lên trên'],
   ['1.4', '08/12/2026', 'Nút đánh dấu đã chuyển; mọi khoản chuyển qua thủ quỹ'],
@@ -666,7 +664,6 @@ if (BANK && BANK.image) {
 // Hiện "Thứ mấy" khi chọn ngày
 const showThu = () => $('evDateHint').textContent = $('evDate').value ? '📅 ' + viDate($('evDate').value) : '';
 $('evDate').oninput = $('evDate').onchange = showThu;
-$('changelog').innerHTML = CHANGELOG.map(c => `<div><b>v${c[0]}</b> (${c[1]}): ${esc(c[2])}</div>`).join('');
 $('verLine').innerHTML = `Giao diện <b>v${APP_VERSION}</b> · Máy chủ: đang kiểm tra…`;
 const td = new Date();
 $('evDate').value = `${td.getFullYear()}-${String(td.getMonth() + 1).padStart(2, '0')}-${String(td.getDate()).padStart(2, '0')}`;
