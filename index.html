@@ -54,6 +54,11 @@
   #qrModal.hidden { display:none; }
   #qrModal .box { background:#fff; border-radius:14px; padding:16px; text-align:center; max-width:360px; width:100%; }
   #qrModal img { width:100%; border-radius:8px; }
+  #loading { position:fixed; inset:0; background:rgba(255,255,255,.55); display:flex; align-items:center; justify-content:center; z-index:30; }
+  #loading.hidden { display:none; }
+  #loading .lbox { background:#111827; color:#fff; padding:14px 20px; border-radius:12px; display:flex; align-items:center; gap:12px; font-size:16px; box-shadow:0 4px 16px rgba(0,0,0,.25); }
+  .spin { width:22px; height:22px; border:3px solid rgba(255,255,255,.3); border-top-color:#fff; border-radius:50%; animation:spin .8s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
 </style>
 </head>
 <body>
@@ -198,13 +203,15 @@
   <div id="verLine">Giao diện v… · Máy chủ: đang kiểm tra…</div>
 </footer>
 <div id="toast"></div>
+<div id="loading"><div class="lbox"><div class="spin"></div><span>Đang tải dữ liệu…</span></div></div>
 
 <script src="config.js"></script>
 <script>
 // ====== PHIÊN BẢN GIAO DIỆN ======
 // Tăng số này mỗi lần sửa index.html và ghi thay đổi vào CHANGELOG
-const APP_VERSION = '1.9';
+const APP_VERSION = '2.0';
 const CHANGELOG = [ // chỉ ghi chú cho người sửa code, không hiện trên trang
+  ['2.0', '08/12/2026', 'Mặc định chọn sự kiện có ngày gần hôm nay nhất; hiện "Đang tải dữ liệu…" khi chờ máy chủ'],
   ['1.9', '08/12/2026', 'Tổng hợp: trừ các sự kiện đã đánh dấu đã chuyển, chỉ hiện số còn lại'],
   ['1.8', '08/12/2026', 'Dòng chọn sự kiện màu đỏ cho dễ thấy'],
   ['1.7', '08/12/2026', 'Nhãn chọn sự kiện; bảng chuyển tiền gộp lên đầu tab Tổng hợp; ẩn lịch sử cập nhật'],
@@ -243,7 +250,20 @@ function noAccent(s) { return String(s).normalize('NFD').replace(/[̀-ͯ]/g, '')
 
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2600); }
 
+// Hiện lớp "Đang tải dữ liệu…" khi có ít nhất 1 yêu cầu đang chờ máy chủ
+let busyCount = 0;
+function setBusy(on) {
+  busyCount = Math.max(0, busyCount + (on ? 1 : -1));
+  $('loading').classList.toggle('hidden', busyCount === 0);
+}
+
 async function api(action, params = {}, post = false) {
+  setBusy(true);
+  try { return await apiRaw(action, params, post); }
+  finally { setBusy(false); }
+}
+
+async function apiRaw(action, params, post) {
   if (!API || API.indexOf('http') !== 0) throw new Error('Chưa cấu hình API_URL trong config.js');
   let res;
   try {
@@ -278,9 +298,28 @@ function sortEvents(list) {
 
 const curEvent = () =>S.events.find(e => e.id === S.eventId);
 
+// Sự kiện có ngày gần hôm nay nhất (trước hoặc sau đều được; bằng nhau thì ưu tiên sắp tới)
+function nearestEvent(list) {
+  const t = new Date(); t.setHours(0, 0, 0, 0);
+  let best = null, bestDiff = Infinity;
+  list.forEach(e => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(e.date || '');
+    if (!m) return;
+    const diff = (new Date(+m[1], +m[2] - 1, +m[3]) - t) / 864e5;
+    const score = Math.abs(diff) - (diff >= 0 ? 0.1 : 0);
+    if (score < bestDiff) { bestDiff = score; best = e; }
+  });
+  return best || list[0] || null;
+}
+
 async function load(eventId) {
   try {
-    const d = await api('getData', eventId ? { eventId } : {});
+    let d = await api('getData', eventId ? { eventId } : {});
+    if (!eventId) {
+      // Lần mở đầu: chọn sự kiện có ngày gần nhất
+      const near = nearestEvent(d.events || []);
+      if (near && near.id !== d.eventId) d = await api('getData', { eventId: near.id });
+    }
     Object.assign(S, d);
     S.payments = d.payments || [];
     renderVersion(d.version);
